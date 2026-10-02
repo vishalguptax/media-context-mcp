@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>media-context-mcp · carousel</title>
+<style>
+  @page { size: 1080px 1080px; margin: 0; }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  :root {
+    --bg: #0B1220; --bg2: #0E1A2B;
+    --teal: #13B7A4; --teal2: #3FE0C9; --tealdark: #0B7F71;
+    --ink: #F2F7FB; --muted: #93A7BE; --line: rgba(255,255,255,.08);
+  }
+  html, body { background: #05080d; font-family: "Segoe UI", Inter, -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; color: var(--ink); }
+  .slide {
+    width: 1080px; height: 1080px; page-break-after: always; position: relative; overflow: hidden;
+    background: radial-gradient(120% 120% at 100% 0%, var(--bg2) 0%, var(--bg) 55%);
+    padding: 96px; display: flex; flex-direction: column; justify-content: center;
+  }
+  .slide:last-child { page-break-after: auto; }
+  .glow { position: absolute; width: 720px; height: 720px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(19,183,164,.20), transparent 60%); filter: blur(10px); }
+  .glow.tr { top: -260px; right: -200px; } .glow.bl { bottom: -300px; left: -240px; }
+  .kicker { font-size: 28px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--teal2); }
+  h1 { font-size: 104px; line-height: 1.02; font-weight: 800; letter-spacing: -.02em; }
+  h2 { font-size: 76px; line-height: 1.08; font-weight: 800; letter-spacing: -.02em; }
+  p.lead { font-size: 40px; line-height: 1.42; color: var(--muted); font-weight: 500; margin-top: 36px; max-width: 860px; }
+  .accent { color: var(--teal2); }
+  .num { position: absolute; top: 70px; right: 96px; font-size: 26px; font-weight: 700; color: var(--muted); letter-spacing: .1em; }
+  .brand { position: absolute; bottom: 64px; left: 96px; display: flex; align-items: center; gap: 18px; color: var(--muted); font-size: 26px; font-weight: 600; }
+  .brand b { color: var(--ink); }
+  .logo { width: 64px; height: 64px; }
+  .rows { display: flex; flex-direction: column; gap: 34px; margin-top: 56px; }
+  .row { display: flex; align-items: center; gap: 30px; font-size: 42px; font-weight: 600; }
+  .row .ico { font-size: 52px; width: 70px; text-align: center; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 56px; }
+  .card { background: linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.02));
+    border: 1px solid var(--line); border-radius: 28px; padding: 40px; }
+  .card .ico { font-size: 56px; } .card h3 { font-size: 40px; margin: 18px 0 8px; font-weight: 800; }
+  .card p { font-size: 28px; color: var(--muted); line-height: 1.35; }
+  .code { margin-top: 52px; background: #06101a; border: 1px solid var(--line); border-radius: 22px;
+    padding: 40px 46px; font-family: "JetBrains Mono", Consolas, ui-monospace, monospace; font-size: 40px; color: var(--teal2); }
+  .code .c { color: #5b6b7e; }
+  .pill { display: inline-block; background: rgba(19,183,164,.14); color: var(--teal2); border: 1px solid rgba(19,183,164,.35);
+    padding: 14px 26px; border-radius: 999px; font-size: 28px; font-weight: 700; margin-right: 16px; margin-top: 18px; }
+  .big { font-size: 200px; font-weight: 800; line-height: 1; color: var(--teal2); letter-spacing: -.04em; }
+  .swipe { position: absolute; bottom: 64px; right: 96px; color: var(--teal2); font-size: 30px; font-weight: 700; }
+  .links { margin-top: 50px; font-size: 34px; line-height: 1.6; color: var(--ink); font-weight: 600; }
+  .links span { color: var(--muted); }
+</style>
+</head>
+<body>
+
+<!-- 1. Cover -->
+<section class="slide">
+  <div class="glow tr"></div><div class="glow bl"></div>
+  <svg class="logo" style="width:120px;height:120px" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <defs><linearGradient id="t" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse"><stop stop-color="#13B7A4"/><stop offset="1" stop-color="#0B7F71"/></linearGradient></defs>
+    <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#t)"/>
+    <rect x="80" y="22" width="96" height="212" rx="18" fill="#fff"/>
+    <g fill="#0B7F71"><rect x="90" y="34" width="14" height="14" rx="4"/><rect x="152" y="34" width="14" height="14" rx="4"/><rect x="90" y="208" width="14" height="14" rx="4"/><rect x="152" y="208" width="14" height="14" rx="4"/></g>
+    <circle cx="128" cy="128" r="34" fill="#0A5F55"/><circle cx="128" cy="128" r="13" fill="#073F39"/><circle cx="119" cy="119" r="5" fill="#EAFBF7"/>
+  </svg>
+  <div class="kicker" style="margin-top:40px">🎬 open-source MCP server</div>
+  <h1 style="margin-top:22px">Give your AI<br><span class="accent">eyes & ears.</span></h1>
+  <p class="lead">An open-source MCP server that lets your assistant analyze any video, audio, or image. 100% locally.</p>
+  <div class="swipe">swipe →</div>
+  <div class="brand"><b>media-context-mcp</b></div>
+</section>
+
+<!-- 2. Problem -->
+<section class="slide">
+  <div class="num">01</div><div class="glow tr"></div>
+  <div class="kicker">the gap</div>
+  <h2 style="margin-top:30px">Your AI can read code.<br>It can see a screenshot.</h2>
+  <p class="lead">But it <span class="accent">can't watch a video</span> or <span class="accent">listen to audio.</span> So when a 2-minute bug recording lands in Slack… your assistant is blind. 🙈</p>
+  <div class="brand"><b>media-context-mcp</b></div>
+</section>
+
+<!-- 3. Solution -->
+<section class="slide">
+  <div class="num">02</div><div class="glow bl"></div>
+  <div class="kicker">the fix</div>
+  <h2 style="margin-top:30px">Hand it a file or a link.<br>Get back context it can <span class="accent">read.</span></h2>
+  <div class="rows">
+    <div class="row"><span class="ico">🐞</span> Bug recording → the exact on-screen error</div>
+    <div class="row"><span class="ico">▶️</span> YouTube link → summary + transcript</div>
+    <div class="row"><span class="ico">🎙️</span> Voice note → clean text</div>
+    <div class="row"><span class="ico">🎚️</span> 100&nbsp;ms UI flicker → the exact frame</div>
+  </div>
+  <div class="brand"><b>media-context-mcp</b></div>
+</section>
+
+<!-- 4. Capabilities -->
+<section class="slide">
+  <div class="num">03</div>
+  <div class="kicker">what it does</div>
+  <div class="grid">
+    <div class="card"><div class="ico">🎬</div><h3>Video</h3><p>Keyframes, scene detection, or a dense filmstrip for split-second glitches.</p></div>
+    <div class="card"><div class="ico">🗣️</div><h3>Audio</h3><p>Speech → text. Clips, voice notes, meetings, podcasts.</p></div>
+    <div class="card"><div class="ico">🖼️</div><h3>Image</h3><p>The picture, plus the exact text shown on screen.</p></div>
+    <div class="card"><div class="ico">🌐</div><h3>Anywhere</h3><p>Local files or links. YouTube, Vimeo, 1000+ sites.</p></div>
+  </div>
+  <div class="brand"><b>media-context-mcp</b></div>
+</section>
+
+<!-- 5. Local -->
+<section class="slide">
+  <div class="num">04</div><div class="glow tr"></div><div class="glow bl"></div>
+  <div class="kicker">private by default</div>
+  <h2 style="margin-top:30px">🔒 100% local.</h2>
+  <p class="lead">No API keys. No cloud. No per-call cost. Your recordings <span class="accent">never leave your machine</span>, so you can analyze internal apps and customer data without a second thought.</p>
+  <div class="brand"><b>media-context-mcp</b></div>
+</section>
+
+<!-- 6. Works everywhere -->
+<section class="slide">
+  <div class="num">05</div>
+  <div class="kicker">works with</div>
+  <h2 style="margin-top:30px">Any MCP client.</h2>
+  <div style="margin-top:30px">
+    <span class="pill">Claude Code</span><span class="pill">Claude Desktop</span><span class="pill">Cursor</span>
+    <span class="pill">VS Code</span><span class="pill">Windsurf</span><span class="pill">Cline</span>
+    <span class="pill">Kiro</span><span class="pill">Gemini CLI</span><span class="pill">Zed</span>
+    <span class="pill">Codex</span><span class="pill">JetBrains</span>
+  </div>
+  <p class="lead">One server. Drop it into the assistant you already use.</p>
+  <div class="brand"><b>media-context-mcp</b></div>
+</section>
+
+<!-- 7. Install -->
+<section class="slide">
+  <div class="num">06</div><div class="glow bl"></div>
+  <div class="kicker">get started</div>
+  <h2 style="margin-top:30px">Two lines.</h2>
+  <div class="code"><span class="c"># add it to your client</span><br>claude mcp add media-context -- npx -y media-context-mcp<br><br><span class="c"># install the local helpers</span><br>npx media-context-mcp setup</div>
+  <p class="lead">Then just ask: <span class="accent">“Summarize demo.mp4.”</span></p>
+  <div class="brand"><b>media-context-mcp</b></div>
+</section>
+
+<!-- 8. CTA -->
+<section class="slide" style="justify-content:center;align-items:flex-start">
+  <div class="glow tr"></div><div class="glow bl"></div>
+  <div class="kicker">get started</div>
+  <h2 style="margin-top:20px">Free &amp; open source.</h2>
+  <p class="lead">Live on npm, the official MCP Registry, and LobeHub.<br>If your assistant should watch the videos you watch, try it.</p>
+  <div class="code" style="font-size:36px;margin-top:40px">npx -y media-context-mcp</div>
+  <div class="links">
+    <span>code</span> &nbsp;github.com/vishalguptax/media-context-mcp
+  </div>
+  <div class="brand"><b>★ Star it on GitHub</b></div>
+</section>
+
+</body>
+</html>

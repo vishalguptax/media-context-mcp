@@ -1,6 +1,7 @@
 import path from "node:path";
 import { run } from "../system/exec.js";
 import { bin } from "../system/bins.js";
+import { ioPoolLimit, mapPool } from "../system/concurrency.js";
 
 export interface ValuePoint {
   index: number;
@@ -21,6 +22,8 @@ export interface TrackOptions {
   fps: number;
   lang: string;
   workDir: string;
+  /** Cancels preprocessing and recognition when it fires. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -29,33 +32,44 @@ export interface TrackOptions {
  * so a percentage or counter is recovered reliably.
  */
 export async function trackValues(paths: string[], opts: TrackOptions): Promise<ValuePoint[]> {
-  const points: ValuePoint[] = [];
-  for (let i = 0; i < paths.length; i++) {
-    const prepped = await preprocess(paths[i], opts.workDir, i);
-    const res = await run(
-      bin("tesseract"),
-      [
-        prepped,
-        "stdout",
-        "-l",
-        opts.lang,
-        "--psm",
-        "6",
-        "-c",
-        "tessedit_char_whitelist=0123456789.%",
-      ],
-      { timeoutMs: 60 * 1000 }
-    );
-    if (res.code !== 0) continue;
-    const match = res.stdout.match(/(\d+(?:\.\d+)?)/);
-    if (!match) continue;
-    points.push({
-      index: i,
-      timeSec: opts.startSec + i / opts.fps,
-      value: Number(match[1]),
-    });
-  }
-  return points;
+  const sampled = await mapPool(
+    paths,
+    ioPoolLimit(),
+    (src, i) => readValue(src, i, opts),
+    opts.signal
+  );
+  return sampled.filter((p): p is ValuePoint => p !== null);
+}
+
+/** Read the numeric value on a single frame, or null when none is legible. */
+async function readValue(
+  src: string,
+  index: number,
+  opts: TrackOptions
+): Promise<ValuePoint | null> {
+  const prepped = await preprocess(src, opts.workDir, index, opts.signal);
+  const res = await run(
+    bin("tesseract"),
+    [
+      prepped,
+      "stdout",
+      "-l",
+      opts.lang,
+      "--psm",
+      "6",
+      "-c",
+      "tessedit_char_whitelist=0123456789.%",
+    ],
+    { timeoutMs: 60 * 1000, signal: opts.signal }
+  );
+  if (res.code !== 0) return null;
+  const match = res.stdout.match(/(\d+(?:\.\d+)?)/);
+  if (!match) return null;
+  return {
+    index,
+    timeSec: opts.startSec + index / opts.fps,
+    value: Number(match[1]),
+  };
 }
 
 /**
@@ -80,13 +94,18 @@ export function findAnomalies(points: ValuePoint[], minDelta = 5): Anomaly[] {
   return out;
 }
 
-async function preprocess(src: string, workDir: string, index: number): Promise<string> {
+async function preprocess(
+  src: string,
+  workDir: string,
+  index: number,
+  signal?: AbortSignal
+): Promise<string> {
   const dst = path.join(workDir, `track_${String(index).padStart(4, "0")}.png`);
   const vf = "scale='if(lt(iw,1600),1600,iw)':-2:flags=lanczos,unsharp=3:3:1.0";
   const res = await run(
     bin("ffmpeg"),
     ["-i", src, "-vf", vf, "-frames:v", "1", "-y", dst],
-    { timeoutMs: 60 * 1000 }
+    { timeoutMs: 60 * 1000, signal }
   );
   return res.code === 0 ? dst : src;
 }

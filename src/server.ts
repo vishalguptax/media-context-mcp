@@ -9,6 +9,16 @@ type Content =
 
 const VERSION = "0.1.4";
 
+/**
+ * How often to emit a progress notification during a long analysis. ffmpeg,
+ * whisper, and yt-dlp can each run for minutes; a spec-compliant client resets
+ * its request timeout on every progress notification, so this heartbeat is what
+ * keeps the connection from being torn down mid-call. The interval fires from
+ * the event loop while the tools run as child processes, independent of which
+ * stage is currently blocking.
+ */
+const HEARTBEAT_MS = 4000;
+
 /** Build the MCP server with both media tools registered. */
 export function createServer(): McpServer {
   const server = new McpServer({ name: "media-context-mcp", version: VERSION });
@@ -42,9 +52,35 @@ export function createServer(): McpServer {
         "Turn a local media file or URL (video, audio, or image) into compact context a model can read — fully local, no paid APIs. Video: montage frames (mode 'sheet', cheapest default), individual stills ('frames'), or scene changes ('scenes'); add transcript and/or ocr. Audio: speech transcript. Image: the picture plus optional OCR. For app/screen recordings use detail:'high' + ocr:true. To catch a transient UI glitch (a flicker/jump lasting <1s), use mode:'filmstrip' with a narrow startSec/endSec window, a high fps (10–15), and a crop around the affected control — it stacks dense frames so you can spot a frame whose value disagrees with the visual. Use the cheap default for everything else. Pass context to frame the analysis.",
       inputSchema: ANALYZE_SHAPE,
     },
-    async (args) => {
+    async (args, extra) => {
+      const progressToken = extra._meta?.progressToken;
+      let status = "Starting…";
+      let ticks = 0;
+
+      const emit = (): void => {
+        if (progressToken === undefined) return;
+        void extra
+          .sendNotification({
+            method: "notifications/progress",
+            params: { progressToken, progress: ++ticks, message: status },
+          })
+          .catch(() => {
+            /* client may have gone away; nothing to do */
+          });
+      };
+
+      const heartbeat =
+        progressToken !== undefined ? setInterval(emit, HEARTBEAT_MS) : undefined;
+      heartbeat?.unref?.();
+
       try {
-        const result = await analyzeMedia(args);
+        const result = await analyzeMedia(args, {
+          signal: extra.signal,
+          onProgress: (message) => {
+            status = message;
+            emit();
+          },
+        });
         const content: Content[] = [{ type: "text", text: result.summary }];
         for (const img of result.images) {
           content.push({ type: "image", data: img.base64, mimeType: img.mimeType });
@@ -69,7 +105,15 @@ export function createServer(): McpServer {
         }
         return { content };
       } catch (err) {
-        return { isError: true, content: [{ type: "text", text: (err as Error).message }] };
+        // A cancelled request means the client already walked away; surface a
+        // terse marker rather than a scary stack, and let the SDK drop it.
+        const message =
+          (err as Error).name === "AbortError"
+            ? "analysis cancelled"
+            : (err as Error).message;
+        return { isError: true, content: [{ type: "text", text: message }] };
+      } finally {
+        clearInterval(heartbeat);
       }
     }
   );

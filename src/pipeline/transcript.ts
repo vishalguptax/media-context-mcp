@@ -14,7 +14,8 @@ export type { TranscriptResult } from "../types.js";
 export async function transcribe(
   filePath: string,
   outDir: string,
-  model = "small"
+  model = "small",
+  signal?: AbortSignal
 ): Promise<TranscriptResult> {
   const deps = await checkDeps();
   if (!deps.whisper) {
@@ -34,7 +35,7 @@ export async function transcribe(
       "--verbose",
       "False",
     ],
-    { timeoutMs: 30 * 60 * 1000 }
+    { timeoutMs: 30 * 60 * 1000, signal }
   );
   if (res.code !== 0) {
     throw new Error(`whisper failed: ${res.stderr.slice(-400).trim()}`);

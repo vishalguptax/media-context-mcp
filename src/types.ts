@@ -19,6 +19,17 @@ export interface DepStatus {
 /** Level of visual detail. high = readable stills (screen recordings); low = cheap montage. */
 export type Detail = "low" | "high";
 
+/**
+ * Ambient controls for an analysis run, orthogonal to the media options: a
+ * cancellation signal (kills every spawned tool when it fires) and a progress
+ * sink (drives the MCP progress notifications that keep a client connected
+ * during long ffmpeg/whisper stages).
+ */
+export interface AnalyzeContext {
+  signal?: AbortSignal;
+  onProgress?: (message: string) => void;
+}
+
 /** A user-supplied source resolved to a local file. */
 export interface ResolvedSource {
   filePath: string;
@@ -69,6 +80,8 @@ export interface ExtractParams {
   crop?: CropRegion;
   /** Tiles per vertical strip in filmstrip mode. */
   stripRows?: number;
+  /** Aborts the underlying ffmpeg process (and its tree) when it fires. */
+  signal?: AbortSignal;
 }
 
 /** Result of a frame extraction. */

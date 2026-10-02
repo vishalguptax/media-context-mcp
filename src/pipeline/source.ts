@@ -21,7 +21,7 @@ export function isUrl(source: string): boolean {
 export async function resolveSource(
   source: string,
   downloadDir: string,
-  opts: { maxDurationSec?: number; maxFileSizeMb?: number } = {}
+  opts: { maxDurationSec?: number; maxFileSizeMb?: number; signal?: AbortSignal } = {}
 ): Promise<ResolvedSource> {
   const trimmed = source.trim();
   if (!trimmed) throw new Error("source is empty");
@@ -62,7 +62,7 @@ export async function resolveSource(
   }
   args.push("-o", outTemplate, trimmed);
 
-  const res = await run(bin("ytdlp"), args, { timeoutMs: 10 * 60 * 1000 });
+  const res = await run(bin("ytdlp"), args, { timeoutMs: 10 * 60 * 1000, signal: opts.signal });
   if (res.code !== 0) {
     throw new Error(`yt-dlp failed (${res.code}): ${res.stderr.slice(-600).trim()}`);
   }

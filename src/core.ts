@@ -10,6 +10,7 @@ import { trackValues, findAnomalies } from "./pipeline/track.js";
 import { classifyMedia, imageMime } from "./pipeline/media.js";
 import { AnalyzeSchema } from "./schema.js";
 import type {
+  AnalyzeContext,
   AnalyzeOptions,
   AnalyzeResult,
   AnalyzeImage,
@@ -48,9 +49,15 @@ export class AnalyzeError extends Error {
  * (audio/video), or OCR'd on-screen text (image/video). Transport-agnostic and
  * fully local; all temporary artifacts are removed before returning.
  */
-export async function analyzeMedia(options: AnalyzeOptions): Promise<AnalyzeResult> {
+export async function analyzeMedia(
+  options: AnalyzeOptions,
+  ctx: AnalyzeContext = {}
+): Promise<AnalyzeResult> {
   const o = parseOptions(options);
+  const { signal } = ctx;
+  const report = (message: string): void => ctx.onProgress?.(message);
 
+  throwIfAborted(signal);
   const deps = await checkDeps();
   if (!deps.ffmpeg || !deps.ffprobe) {
     const missing = !deps.ffmpeg ? "ffmpeg" : "ffprobe";
@@ -63,18 +70,22 @@ export async function analyzeMedia(options: AnalyzeOptions): Promise<AnalyzeResu
   const workspace = await createWorkspace();
   try {
     const downloadDir = await workspace.sub("download");
+    report(isUrl(o.source) ? "Downloading source…" : "Resolving source…");
     const resolved = await asAnalyzeError(() =>
       resolveSource(o.source, downloadDir, {
         maxDurationSec: o.maxDurationSec,
         maxFileSizeMb: o.maxFileSizeMb,
+        signal,
       })
     );
-    const info = await asAnalyzeError(() => probe(resolved.filePath));
+    report("Probing media…");
+    const info = await asAnalyzeError(() => probe(resolved.filePath, signal));
     const type = classifyMedia(resolved.filePath, info);
 
-    if (type === "image") return await analyzeImage(o, resolved, info, deps, workspace);
-    if (type === "audio") return await analyzeAudio(o, resolved, info, deps, workspace);
-    return await analyzeVideoMedia(o, resolved, info, deps, workspace);
+    throwIfAborted(signal);
+    if (type === "image") return await analyzeImage(o, resolved, info, deps, workspace, ctx);
+    if (type === "audio") return await analyzeAudio(o, resolved, info, deps, workspace, ctx);
+    return await analyzeVideoMedia(o, resolved, info, deps, workspace, ctx);
   } finally {
     await workspace.dispose();
   }
@@ -92,11 +103,15 @@ async function analyzeVideoMedia(
   resolved: ResolvedSource,
   info: ProbeInfo,
   deps: DepStatus,
-  workspace: Workspace
+  workspace: Workspace,
+  ctx: AnalyzeContext
 ): Promise<AnalyzeResult> {
+  const { signal } = ctx;
+  const report = (message: string): void => ctx.onProgress?.(message);
   const warnings: string[] = [];
 
   const framesDir = await workspace.sub("frames");
+  report(`Extracting frames (mode: ${o.mode})…`);
   const result = await extract({
     filePath: resolved.filePath,
     outDir: framesDir,
@@ -112,6 +127,7 @@ async function analyzeVideoMedia(
     startSec: o.startSec,
     endSec: o.endSec,
     durationSec: info.durationSec,
+    signal,
   });
 
   if (result.images.length === 0) {
@@ -147,7 +163,7 @@ async function analyzeVideoMedia(
   ].filter(Boolean).join("\n");
 
   const transcript = o.transcript
-    ? await runTranscript(resolved.filePath, o, deps, workspace, warnings)
+    ? await runTranscript(resolved.filePath, o, deps, workspace, warnings, ctx)
     : undefined;
 
   let ocrText: string | undefined;
@@ -155,8 +171,10 @@ async function analyzeVideoMedia(
     if (!deps.tesseract) {
       warnings.push(`OCR skipped — tesseract isn't installed. ${installHint("tesseract")}`);
     } else {
+      throwIfAborted(signal);
       // OCR reads its own full-resolution stills, not the token-cheap display
       // images, and always as individual frames (never montage tiles).
+      report("Reading on-screen text (OCR)…");
       const ocrFramesDir = await workspace.sub("ocr-frames");
       const ocrScale = Math.min(info.width || 1280, 1920);
       const ocrFrames = await extract({
@@ -171,8 +189,9 @@ async function analyzeVideoMedia(
         startSec: o.startSec,
         endSec: o.endSec,
         durationSec: info.durationSec,
+        signal,
       });
-      ocrText = await runOcr(ocrFrames.images, o, workspace, warnings);
+      ocrText = await runOcr(ocrFrames.images, o, workspace, warnings, signal);
     }
   }
 
@@ -182,6 +201,8 @@ async function analyzeVideoMedia(
     if (!deps.tesseract) {
       warnings.push(`Jump detection skipped — tesseract isn't installed. ${installHint("tesseract")}`);
     } else {
+      throwIfAborted(signal);
+      report("Tracking on-screen values…");
       const trackDir = await workspace.sub("track-frames");
       const trackFps = o.fps && o.fps > 0 ? o.fps : 8;
       const tracked = await extract({
@@ -198,6 +219,7 @@ async function analyzeVideoMedia(
         startSec: o.startSec,
         endSec: o.endSec,
         durationSec: info.durationSec,
+        signal,
       });
       const trackPre = await workspace.sub("track-pre");
       const points = await trackValues(tracked.images, {
@@ -205,6 +227,7 @@ async function analyzeVideoMedia(
         fps: tracked.effectiveFps ?? trackFps,
         lang: o.ocrLang,
         workDir: trackPre,
+        signal,
       });
       valueTimeline = points.map((p) => ({ timeSec: p.timeSec, value: p.value }));
       anomalies = findAnomalies(points);
@@ -243,7 +266,8 @@ async function analyzeAudio(
   resolved: ResolvedSource,
   info: ProbeInfo,
   deps: DepStatus,
-  workspace: Workspace
+  workspace: Workspace,
+  ctx: AnalyzeContext
 ): Promise<AnalyzeResult> {
   if (!deps.whisper) {
     throw new AnalyzeError(
@@ -251,7 +275,7 @@ async function analyzeAudio(
     );
   }
   const warnings: string[] = [];
-  const transcript = await runTranscript(resolved.filePath, o, deps, workspace, warnings);
+  const transcript = await runTranscript(resolved.filePath, o, deps, workspace, warnings, ctx);
 
   const summary = [
     ...(o.context ? [`Context from caller: ${o.context}`] : []),
@@ -280,15 +304,17 @@ async function analyzeImage(
   resolved: ResolvedSource,
   info: ProbeInfo,
   deps: DepStatus,
-  workspace: Workspace
+  workspace: Workspace,
+  ctx: AnalyzeContext
 ): Promise<AnalyzeResult> {
+  const { signal } = ctx;
   const warnings: string[] = [];
 
   // Downscale the display copy for token economy; OCR still reads the original.
   let displayImage: AnalyzeImage;
   try {
     const dispDir = await workspace.sub("image");
-    const scaled = await scaleImage(resolved.filePath, dispDir, o.scale, o.format);
+    const scaled = await scaleImage(resolved.filePath, dispDir, o.scale, o.format, signal);
     displayImage = await toFrame(scaled, o.format);
   } catch {
     const buf = await fs.readFile(resolved.filePath);
@@ -300,7 +326,8 @@ async function analyzeImage(
     if (!deps.tesseract) {
       warnings.push(`OCR skipped — tesseract isn't installed. ${installHint("tesseract")}`);
     } else {
-      ocrText = await runOcr([resolved.filePath], o, workspace, warnings);
+      ctx.onProgress?.("Reading on-screen text (OCR)…");
+      ocrText = await runOcr([resolved.filePath], o, workspace, warnings, signal);
     }
   }
 
@@ -335,15 +362,18 @@ async function runTranscript(
   o: Options,
   deps: DepStatus,
   workspace: Workspace,
-  warnings: string[]
+  warnings: string[],
+  ctx: AnalyzeContext
 ): Promise<TranscriptResult | undefined> {
   if (!deps.whisper) {
     warnings.push(`Transcript skipped — whisper isn't installed. ${installHint("whisper")}`);
     return undefined;
   }
   try {
+    throwIfAborted(ctx.signal);
+    ctx.onProgress?.(`Transcribing speech (whisper ${o.whisperModel})…`);
     const dir = await workspace.sub("transcript");
-    const tr = await transcribe(filePath, dir, o.whisperModel);
+    const tr = await transcribe(filePath, dir, o.whisperModel, ctx.signal);
     if (!tr.text) warnings.push("Transcript came back empty — whisper heard only silence.");
     const text =
       tr.text.length > MAX_TRANSCRIPT_CHARS
@@ -351,6 +381,7 @@ async function runTranscript(
         : tr.text;
     return { text, model: tr.model };
   } catch (err) {
+    if (isAbort(err)) throw err;
     warnings.push(`Transcript failed: ${(err as Error).message}`);
     return undefined;
   }
@@ -360,17 +391,24 @@ async function runOcr(
   paths: string[],
   o: Options,
   workspace: Workspace,
-  warnings: string[]
+  warnings: string[],
+  signal?: AbortSignal
 ): Promise<string | undefined> {
   try {
     const preDir = await workspace.sub("ocr-pre");
-    const text = await ocrImages(paths, { lang: o.ocrLang, psm: o.ocrPsm, workDir: preDir });
+    const text = await ocrImages(paths, {
+      lang: o.ocrLang,
+      psm: o.ocrPsm,
+      workDir: preDir,
+      signal,
+    });
     if (!text) {
       warnings.push("OCR found no readable text.");
       return undefined;
     }
     return text.length > MAX_OCR_CHARS ? text.slice(0, MAX_OCR_CHARS) + "\n…[truncated]" : text;
   } catch (err) {
+    if (isAbort(err)) throw err;
     warnings.push(`OCR failed: ${(err as Error).message}`);
     return undefined;
   }
@@ -414,12 +452,27 @@ async function toFrame(filePath: string, format: ImageFormat): Promise<AnalyzeIm
   return { mimeType: FRAME_MIME[format], base64: buf.toString("base64") };
 }
 
+/** True for the cancellation error thrown when an {@link AbortSignal} fires. */
+function isAbort(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
+/** Throw a cancellation error if the caller has already aborted. */
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    const err = new Error("analysis cancelled");
+    err.name = "AbortError";
+    throw err;
+  }
+}
+
 /** Run a step, normalizing any operational failure into an {@link AnalyzeError}. */
 async function asAnalyzeError<T>(step: () => Promise<T>): Promise<T> {
   try {
     return await step();
   } catch (err) {
-    throw err instanceof AnalyzeError ? err : new AnalyzeError((err as Error).message);
+    if (err instanceof AnalyzeError || isAbort(err)) throw err;
+    throw new AnalyzeError((err as Error).message);
   }
 }
 

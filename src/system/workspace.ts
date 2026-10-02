@@ -16,8 +16,10 @@ export interface Workspace {
   dispose(): Promise<void>;
 }
 
+const WORKSPACE_PREFIX = "video-context-";
+
 export async function createWorkspace(): Promise<Workspace> {
-  const dir = await fs.mkdtemp(path.join(tmpdir(), "video-context-"));
+  const dir = await fs.mkdtemp(path.join(tmpdir(), WORKSPACE_PREFIX));
   return {
     dir,
     async sub(name: string): Promise<string> {
@@ -33,4 +35,34 @@ export async function createWorkspace(): Promise<Workspace> {
       }
     },
   };
+}
+
+/**
+ * Remove workspaces left behind by a previous run that was hard-killed before
+ * its `finally` could dispose them (e.g. the process tree was terminated on a
+ * client disconnect). Only directories older than `maxAgeMs` are touched, so a
+ * concurrently running instance's live workspace is never removed. Best effort.
+ */
+export async function sweepStaleWorkspaces(maxAgeMs = 60 * 60 * 1000): Promise<void> {
+  const root = tmpdir();
+  const cutoff = Date.now() - maxAgeMs;
+  let entries: string[];
+  try {
+    entries = await fs.readdir(root);
+  } catch {
+    return;
+  }
+  await Promise.all(
+    entries
+      .filter((name) => name.startsWith(WORKSPACE_PREFIX))
+      .map(async (name) => {
+        const full = path.join(root, name);
+        try {
+          const stat = await fs.stat(full);
+          if (stat.mtimeMs < cutoff) await fs.rm(full, { recursive: true, force: true });
+        } catch {
+          /* best effort */
+        }
+      })
+  );
 }

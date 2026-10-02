@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { promises as fs } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { createWorkspace } from "../dist/system/workspace.js";
+import { createWorkspace, sweepStaleWorkspaces } from "../dist/system/workspace.js";
 
 describe("createWorkspace", () => {
   it("creates an isolated directory and removes it on dispose", async () => {
@@ -33,5 +34,37 @@ describe("createWorkspace", () => {
     const ws = await createWorkspace();
     await ws.dispose();
     await expect(ws.dispose()).resolves.toBeUndefined();
+  });
+});
+
+describe("sweepStaleWorkspaces", () => {
+  it("removes aged workspaces but leaves fresh ones intact", async () => {
+    const fresh = await createWorkspace();
+    const stale = await createWorkspace();
+    try {
+      // Backdate the stale one two hours so it falls outside any sane cutoff.
+      const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      await fs.utimes(stale.dir, old, old);
+
+      await sweepStaleWorkspaces(60 * 60 * 1000);
+
+      await expect(fs.stat(fresh.dir)).resolves.toBeTruthy();
+      await expect(fs.stat(stale.dir)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await fresh.dispose();
+      await stale.dispose();
+    }
+  });
+
+  it("does not touch unrelated temp directories", async () => {
+    const other = await fs.mkdtemp(path.join(tmpdir(), "unrelated-"));
+    try {
+      const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      await fs.utimes(other, old, old);
+      await sweepStaleWorkspaces(60 * 60 * 1000);
+      await expect(fs.stat(other)).resolves.toBeTruthy();
+    } finally {
+      await fs.rm(other, { recursive: true, force: true });
+    }
   });
 });

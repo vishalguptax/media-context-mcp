@@ -24,6 +24,26 @@ describe("run", () => {
       run(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { timeoutMs: 250 })
     ).rejects.toThrow(/timed out/);
   });
+
+  it("rejects immediately when the signal is already aborted", async () => {
+    await expect(
+      run(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], {
+        signal: AbortSignal.abort(),
+      })
+    ).rejects.toThrow(/cancelled/);
+  });
+
+  it("kills a running command when the signal fires", async () => {
+    const controller = new AbortController();
+    const p = run(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], {
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(), 100);
+    const started = Date.now();
+    await expect(p).rejects.toThrow(/cancelled/);
+    // Rejects on abort, not by riding out the 10s child.
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
 });
 
 describe("exists", () => {

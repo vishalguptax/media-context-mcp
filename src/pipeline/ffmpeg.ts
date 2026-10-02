@@ -23,7 +23,8 @@ export async function scaleImage(
   filePath: string,
   outDir: string,
   scale: number,
-  format: ImageFormat
+  format: ImageFormat,
+  signal?: AbortSignal
 ): Promise<string> {
   await fs.mkdir(outDir, { recursive: true });
   const dst = path.join(outDir, `image.${FORMAT_EXT[format]}`);
@@ -31,7 +32,7 @@ export async function scaleImage(
   const res = await run(
     bin("ffmpeg"),
     ["-i", filePath, "-vf", vf, "-frames:v", "1", ...FORMAT_QUALITY[format], "-y", dst],
-    { timeoutMs: 60 * 1000 }
+    { timeoutMs: 60 * 1000, signal }
   );
   if (res.code !== 0) {
     throw new Error(`ffmpeg (image) failed: ${res.stderr.slice(-300).trim()}`);
@@ -39,7 +40,7 @@ export async function scaleImage(
   return dst;
 }
 
-export async function probe(filePath: string): Promise<ProbeInfo> {
+export async function probe(filePath: string, signal?: AbortSignal): Promise<ProbeInfo> {
   const res = await run(
     bin("ffprobe"),
     [
@@ -53,7 +54,7 @@ export async function probe(filePath: string): Promise<ProbeInfo> {
       "json",
       filePath,
     ],
-    { timeoutMs: 60000 }
+    { timeoutMs: 60000, signal }
   );
   if (res.code !== 0) {
     throw new Error(`ffprobe failed: ${res.stderr.slice(-400).trim()}`);
@@ -80,11 +81,19 @@ function windowSeconds(p: ExtractParams): number {
   return span > 0 ? span : p.durationSec || 1;
 }
 
+/**
+ * Input-seek/window arguments. We emit `-ss` + `-t <duration>` rather than
+ * `-ss` + `-to`: as *input* options (before `-i`, for fast keyframe seeking)
+ * `-to` has been interpreted inconsistently across ffmpeg versions — sometimes
+ * relative to the seek point, sometimes to the original timeline — whereas a
+ * duration is unambiguous.
+ */
 function timeArgs(p: ExtractParams): string[] {
   const args: string[] = [];
-  if (p.startSec && p.startSec > 0) args.push("-ss", String(p.startSec));
-  if (p.endSec && p.endSec > (p.startSec ?? 0)) {
-    args.push("-to", String(p.endSec));
+  const start = p.startSec && p.startSec > 0 ? p.startSec : 0;
+  if (start > 0) args.push("-ss", String(start));
+  if (p.endSec && p.endSec > start) {
+    args.push("-t", String(p.endSec - start));
   }
   return args;
 }
@@ -120,7 +129,7 @@ export async function extract(p: ExtractParams): Promise<ExtractResult> {
       "-y",
       pattern,
     ];
-    const res = await run(bin("ffmpeg"), args, { timeoutMs: 8 * 60 * 1000 });
+    const res = await run(bin("ffmpeg"), args, { timeoutMs: 8 * 60 * 1000, signal: p.signal });
     if (res.code !== 0) {
       throw new Error(`ffmpeg (scenes) failed: ${res.stderr.slice(-400).trim()}`);
     }
@@ -155,7 +164,7 @@ export async function extract(p: ExtractParams): Promise<ExtractResult> {
       "-y",
       pattern,
     ];
-    const res = await run(bin("ffmpeg"), args, { timeoutMs: 8 * 60 * 1000 });
+    const res = await run(bin("ffmpeg"), args, { timeoutMs: 8 * 60 * 1000, signal: p.signal });
     if (res.code !== 0) {
       throw new Error(`ffmpeg (filmstrip) failed: ${res.stderr.slice(-400).trim()}`);
     }
@@ -178,7 +187,7 @@ export async function extract(p: ExtractParams): Promise<ExtractResult> {
       "-y",
       pattern,
     ];
-    const res = await run(bin("ffmpeg"), args, { timeoutMs: 8 * 60 * 1000 });
+    const res = await run(bin("ffmpeg"), args, { timeoutMs: 8 * 60 * 1000, signal: p.signal });
     if (res.code !== 0) {
       throw new Error(`ffmpeg (frames) failed: ${res.stderr.slice(-400).trim()}`);
     }
@@ -204,7 +213,7 @@ export async function extract(p: ExtractParams): Promise<ExtractResult> {
     "-y",
     pattern,
   ];
-  const res = await run(bin("ffmpeg"), args, { timeoutMs: 8 * 60 * 1000 });
+  const res = await run(bin("ffmpeg"), args, { timeoutMs: 8 * 60 * 1000, signal: p.signal });
   if (res.code !== 0) {
     throw new Error(`ffmpeg (sheet) failed: ${res.stderr.slice(-400).trim()}`);
   }
